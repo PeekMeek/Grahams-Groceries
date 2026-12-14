@@ -16,7 +16,7 @@ const me = () => S.name || 'Someone';
 const ui = {
   stockLoc: 'fridgeunit',
   stockMode: 'all', stockCat: null, stockSub: null, stockSearch: '', starredOnly: false,
-  gMode: 'all', gCat: null, gSub: null, showDone: false,
+  gMode: (() => { try { return localStorage.getItem('pantry.gMode') || 'all'; } catch { return 'all'; } })(), gCat: null, gSub: null, showDone: false,
   gDraft: { name: '', qty: 1, photo: null, category: '', sub: '', note: '' },
   recipeSearch: '', canMakeOnly: false,
   spiceSort: 'used', spiceCuisine: null, spiceSearch: '',
@@ -133,19 +133,30 @@ function groceryPrice(g) {
   const each = it?.price ?? g.price;
   return each == null ? null : each * (g.qty || 1);
 }
-const groceryLink = g => itemForGrocery(g)?.link || g.link || '';
+// Store: where an item is bought. Kept on the stock item (so it's remembered), or on a
+// grocery entry that doesn't match anything in stock.
+const storeOf = x => String(x?.store || '').trim();
+const groceryStore = g => storeOf(g) || storeOf(itemForGrocery(g));
+function knownStores() {
+  const m = new Map();
+  for (const x of [...db.list('items'), ...db.list('grocery')]) { const s = storeOf(x); if (s && !m.has(s.toLowerCase())) m.set(s.toLowerCase(), s); }
+  return [...m.values()].sort((a, b) => a.localeCompare(b));
+}
+const storeDatalist = () => `<datalist id="store-list">${knownStores().map(s => `<option value="${esc(s)}">`).join('')}</datalist>`;
 
-// Price + link fields shared by the item and grocery sheets.
-function priceLinkFields(price, link, priceAt) {
+// Price + store fields shared by the item and grocery sheets.
+function priceStoreFields(price, store, priceAt) {
   return `
-      <label>Price paid (each)
-        <span class="money-in"><span>$</span><input data-f="price" type="text" inputmode="decimal" value="${price != null ? price.toFixed(2) : ''}" placeholder="0.00" autocomplete="off"></span>
-        ${priceAt ? `<span class="field-note">Last updated ${fmtWhen(priceAt)}</span>` : ''}
-      </label>
-      <label>Link to buy it
-        <span class="link-in"><input data-f="link" type="url" inputmode="url" value="${esc(link || '')}" placeholder="https://…" autocomplete="off">
-        ${link ? `<a class="btn small" href="${esc(link)}" target="_blank" rel="noopener">Open ↗</a>` : ''}</span>
-      </label>`;
+      <div class="two">
+        <label>Price paid (each)
+          <span class="money-in"><span>$</span><input data-f="price" type="text" inputmode="decimal" value="${price != null ? price.toFixed(2) : ''}" placeholder="0.00" autocomplete="off"></span>
+          ${priceAt ? `<span class="field-note">Last updated ${fmtWhen(priceAt)}</span>` : ''}
+        </label>
+        <label>Store
+          <input data-f="store" value="${esc(store || '')}" placeholder="e.g. Costco, Kroger, Aldi" list="store-list" autocomplete="off">
+        </label>
+      </div>
+      ${storeDatalist()}`;
 }
 
 // ---------------- domain helpers ----------------
@@ -229,7 +240,7 @@ async function openOne(itemId, days) {
   const take = Math.min(1, p.qty);
   const od = days || openedDaysOf(p) || 7;
   const copy = {
-    id: uid(), name: p.name, category: p.category, sub: p.sub, unit: p.unit || '', size: p.size, price: p.price ?? null, link: p.link || '',
+    id: uid(), name: p.name, category: p.category, sub: p.sub, unit: p.unit || '', size: p.size, price: p.price ?? null, store: p.store || '',
     photo: p.photo || null, cuisines: p.cuisines, openedDays: od, openedAt: Date.now(), openedFrom: p.id, location: p.location === 'door' ? 'door' : 'fridge',
     qty: take, starred: false, createdAt: Date.now(), stockedAt: stockedAt(p), usage: []
   };
@@ -361,6 +372,7 @@ const LOCS = [
   { id: 'fridge', name: 'Fridge', short: 'Fridge', icon: '🥛' },
   { id: 'fridgefreezer', name: 'Freezer', short: 'Freezer', icon: '🧊' },
   { id: 'snacks', name: 'Snack cabinet', short: 'Snacks', icon: '🍿' },
+  { id: 'produce', name: 'Produce', short: 'Produce', icon: '🧺' },
   { id: 'pantry', name: 'Pantry', short: 'Pantry', icon: '🥫' },
   { id: 'freezer', name: 'Deep freezer', short: 'Deep freezer', icon: '❄️' },
   { id: 'stovetop', name: 'Stovetop', short: 'Stovetop', icon: '🍳' }
@@ -368,11 +380,11 @@ const LOCS = [
 // How the Stock page is laid out: the fridge is one panel (door | fridge, freezer underneath)
 const STOCK_COLS = [
   { id: 'fridgeunit', name: 'Fridge', short: 'Fridge', icon: '🥛', parts: ['door', 'fridge', 'fridgefreezer'] },
-  { id: 'snacks' }, { id: 'pantry' }, { id: 'freezer' }, { id: 'stovetop' }
+  { id: 'snacks' }, { id: 'produce' }, { id: 'pantry' }, { id: 'freezer' }, { id: 'stovetop' }
 ];
 const loc = id => LOCS.find(l => l.id === id) || LOCS[1];
 // Days before an item gets a yellow border (red at double). Shared by the household; editable in Settings.
-const AGE_DEFAULTS = { door: 30, fridge: 14, fridgefreezer: 90, snacks: 180, pantry: 365, freezer: 180, stovetop: 365 };
+const AGE_DEFAULTS = { door: 30, fridge: 14, fridgefreezer: 90, snacks: 180, produce: 7, pantry: 365, freezer: 180, stovetop: 365 };
 const ageDays = () => ({ ...AGE_DEFAULTS, ...(db.get('meta', 'settings')?.ageDays || {}) });
 // ---- Stovetop: oils, plus salt & pepper and any spice you choose ----
 const isOil = it => /\boil\b|cooking spray/.test(normalize(it?.name || '')) && !isNonFood(it);
@@ -386,8 +398,9 @@ function defaultLocation(category, sub, name = '') {
   if (sub === 'Sauces & condiments') return 'door';
   if (category === 'frozen' || sub === 'Ice cream') return 'freezer';
   if (['meats', 'dairy', 'prepared'].includes(category)) return 'fridge';
-  if (category === 'veggies') return ['Onions & garlic', 'Root vegetables'].includes(sub) ? 'pantry' : 'fridge';
-  if (category === 'fruit') return sub === 'Berries' ? 'fridge' : 'pantry';
+  // fresh produce kept out of the fridge (onions, potatoes, bananas, apples…) goes in Produce
+  if (category === 'veggies') return ['Onions & garlic', 'Root vegetables', 'Squash'].includes(sub) || /\b(tomato|avocado)/i.test(name) ? 'produce' : 'fridge';
+  if (category === 'fruit') return sub === 'Berries' ? 'fridge' : 'produce';
   return 'pantry';
 }
 const locOf = it => LOCS.some(l => l.id === it.location) ? it.location : defaultLocation(it.category, it.sub, it.name);
@@ -447,12 +460,15 @@ async function setQty(it, qty) {
   return db.put('items', patch);
 }
 
-async function addToGrocery({ name, qty = 1, itemId = null, category, sub, note = '', photo = null }) {
+async function addToGrocery({ name, qty = 1, itemId = null, category, sub, note = '', photo = null, store = '' }) {
   const it = itemId ? db.get('items', itemId) : findItem(name);
+  store = store.trim();
+  // remember the store on the stock item when it doesn't have one yet
+  if (it && store && !storeOf(it)) { await db.put('items', { ...it, store }); store = ''; }
   const guess = it ? { category: it.category, sub: it.sub } : guessCategory(name);
   return db.put('grocery', {
     id: uid(), name: name.trim(), qty: +qty || 1, itemId: it?.id || null,
-    category: category || guess.category, sub: sub ?? guess.sub, note, photo,
+    category: category || guess.category, sub: sub ?? guess.sub, note, photo, store,
     addedBy: me(), addedAt: Date.now(), done: false
   });
 }
@@ -540,7 +556,7 @@ function itemRow(it, elsewhere = false) {
       ${elsewhere ? `<div class="kept-tag">kept in the ${esc(loc(locOf(it)).name.toLowerCase())}</div>` : ''}
       <div class="meta">${isLeftover(it)
         ? `🍱 Leftovers · made ${new Date(stockedAt(it)).toLocaleDateString([], { month: 'short', day: 'numeric' })}${ageTag}`
-        : `${c.icon} ${esc(it.sub || c.name)}${unitSummary(it) ? ' · ' + esc(unitSummary(it)) : ''}${it.price != null ? ' · ' + money(it.price) : ''}${it.link ? ' · 🔗' : ''}${ageTag}${isLow(it) ? ' · <b class="warn">running low</b>' : ''}`}</div>
+        : `${c.icon} ${esc(it.sub || c.name)}${unitSummary(it) ? ' · ' + esc(unitSummary(it)) : ''}${it.price != null ? ' · ' + money(it.price) : ''}${storeOf(it) ? ' · 🏪 ' + esc(storeOf(it)) : ''}${ageTag}${isLow(it) ? ' · <b class="warn">running low</b>' : ''}`}</div>
     </div>
     <button class="move-btn" data-act="moveMenu" data-id="${it.id}" aria-label="Move to fridge, pantry or freezer" title="Move">⇄</button>
     ${isLeftover(it) ? `<div class="portion">
@@ -743,7 +759,7 @@ function itemSheet(it, prefill = null) {
           <input data-f="openedDays" type="number" min="0" step="1" inputmode="numeric" value="${it.openedDays != null ? +it.openedDays : ''}" placeholder="${!isLeftover(it) && guessOpenedDays(it.name) ? `${guessOpenedDays(it.name)} — typical` : 'leave empty if it doesn’t matter'}">
         </label>
       </div>
-      ${priceLinkFields(it.price, it.link, it.priceAt)}
+      ${priceStoreFields(it.price, it.store, it.priceAt)}
       <div class="check-line star-line"><label class="inline"><input type="checkbox" data-f="starred" ${it.starred ? 'checked' : ''}> ★ Starred</label>
         <span>— suggest for the grocery list when
           <input data-f="lowAt" type="text" inputmode="decimal" class="low-in" value="${it.lowAt != null ? fmtQty(+it.lowAt) : ''}" placeholder="${fmtQty(lowDefault())}" aria-label="Running-low level">
@@ -833,7 +849,7 @@ function itemSheet(it, prefill = null) {
           ...it, name, category, sub: f('sub').value, notes: f('notes').value.trim(),
           unit: normUnit(f('unit').value), size: normUnit(f('unit').value) && parseAmount(f('size').value) > 0 ? parseAmount(f('size').value) : 1,
           price, priceAt: price === (it.price ?? null) ? it.priceAt : (price == null ? null : Date.now()),
-          link: cleanLink(f('link').value),
+          store: f('store').value.trim(),
           starred: f('starred').checked, photo,
           lowAt: f('lowAt').value.trim() === '' || isNaN(qtyIn(f('lowAt').value)) ? null : qtyIn(f('lowAt').value),
           location: where,
@@ -1103,9 +1119,9 @@ async function applyScan() {
 }
 
 // ---------------- Grocery ----------------
-function groceryRow(g) {
+function groceryRow(g, hideStore = false) {
   const c = cat(g.category);
-  const price = groceryPrice(g), link = groceryLink(g);
+  const price = groceryPrice(g), store = groceryStore(g);
   return `<div class="row g ${g.done ? 'done' : ''}">
     <label class="check"><input type="checkbox" data-change="toggleDone" data-id="${g.id}" ${g.done ? 'checked' : ''}><span></span></label>
     ${g.photo ? thumb(g.photo, 'thumb', 'viewPhoto') : ''}
@@ -1113,7 +1129,7 @@ function groceryRow(g) {
       <div class="name">${esc(g.name)}${g.qty > 1 ? ` <span class="x">×${fmtQty(g.qty)}</span>` : ''}${price != null ? ` <span class="price">~${money(price)}</span>` : ''}</div>
       <div class="meta">${c.icon} ${esc(g.sub || c.name)} · ${g.done ? `got by ${esc(g.doneBy || '?')} ${fmtWhen(g.doneAt)}` : `${esc(g.addedBy || '?')}, ${fmtWhen(g.addedAt)}`}${g.note ? ` · <i>${esc(g.note)}</i>` : ''}</div>
     </div>
-    ${link ? `<a class="buy-link" href="${esc(link)}" target="_blank" rel="noopener" title="Buy at ${esc(linkHost(link))}" aria-label="Open buy link">🔗</a>` : ''}
+    ${store && !hideStore ? `<span class="store-tag" title="Store">🏪 ${esc(store)}</span>` : ''}
   </div>`;
 }
 
@@ -1140,8 +1156,20 @@ function viewGrocery() {
   const filterBar = catFilter([...active, ...sug], ui.gMode, ui.gCat, ui.gSub, 'g');
   const shown = ui.gMode === 'cat' ? applyCatFilter(active, ui.gCat, ui.gSub) : active;
   if (ui.gMode === 'cat') sug = applyCatFilter(sug, ui.gCat, ui.gSub);
+  const byStore = list => {
+    const groups = new Map();
+    for (const g of list) { const st = groceryStore(g); const k = st.toLowerCase(); if (!groups.has(k)) groups.set(k, { name: st, items: [] }); groups.get(k).items.push(g); }
+    const keys = [...groups.keys()].sort((a, b) => (a === '') - (b === '') || a.localeCompare(b));
+    return keys.map(k => {
+      const { name, items: gs } = groups.get(k);
+      const prices = gs.map(groceryPrice).filter(p => p != null);
+      const sub = prices.length ? ` · ~${money(prices.reduce((a, b) => a + b, 0))}` : '';
+      return `<h3 class="group-h store-h">${name ? `🏪 ${esc(name)}` : 'No store set'} <span>${gs.length} item${gs.length > 1 ? 's' : ''}${sub}</span></h3>${gs.map(g => groceryRow(g, true)).join('')}`;
+    }).join('');
+  };
   const listHtml = !shown.length ? (active.length ? '<div class="empty"><p>Nothing in this category.</p></div>' : '<div class="empty"><p>The list is empty. 🎉</p></div>')
-    : ui.gMode === 'cat' && !ui.gCat ? grouped(shown, groceryRow) : shown.map(groceryRow).join('');
+    : ui.gMode === 'store' ? byStore(shown)
+    : ui.gMode === 'cat' && !ui.gCat ? grouped(shown, g => groceryRow(g)) : shown.map(g => groceryRow(g)).join('');
   return `
     <form class="card add-card" data-submit="addGrocery">
       <div class="add-row">
@@ -1151,19 +1179,24 @@ function viewGrocery() {
         <button class="btn primary" type="submit">Add</button>
       </div>
       ${d.photo ? `<div class="draft-photo"><img src="${d.photo}" alt=""><button type="button" class="btn small ghost" data-act="gPhotoClear">Remove photo</button></div>` : ''}
-      <details ${d.open ? 'open' : ''} data-toggle="gOpen"><summary>Category &amp; note</summary>
+      <details ${d.open ? 'open' : ''} data-toggle="gOpen"><summary>Category, store &amp; note</summary>
         <div class="two">
           <select id="g-cat" data-change="gCat"><option value="">Auto</option>${catOptions(d.category)}</select>
           <select id="g-sub" data-change="gSub">${d.category ? subOptions(d.category, d.sub) : '<option value="">—</option>'}</select>
         </div>
-        <input id="g-note" placeholder="Note (brand, size…)" value="${esc(d.note)}" data-input="gNote">
+        <div class="two">
+          <input id="g-store" placeholder="Store (optional)" value="${esc(d.store || '')}" data-input="gStore" list="store-list" autocomplete="off">
+          <input id="g-note" placeholder="Note (brand, size…)" value="${esc(d.note)}" data-input="gNote">
+        </div>
       </details>
+      ${storeDatalist()}
     </form>
     ${invDatalist()}
     <div class="toolbar">
       <div class="seg">
         <button class="${ui.gMode === 'all' ? 'on' : ''}" data-act="gMode" data-v="all">All</button>
         <button class="${ui.gMode === 'cat' ? 'on' : ''}" data-act="gMode" data-v="cat">By category</button>
+        <button class="${ui.gMode === 'store' ? 'on' : ''}" data-act="gMode" data-v="store">By store</button>
       </div>
       ${filterBar}
     </div>
@@ -1174,7 +1207,7 @@ function viewGrocery() {
         <button class="linkish" data-act="toggleShowDone">${ui.showDone ? '▾' : '▸'} Picked up (${done.length})</button>
         <button class="btn small ghost" data-act="clearDone">Clear picked up</button>
       </div>
-      ${ui.showDone ? `<div class="list">${done.map(groceryRow).join('')}</div>` : ''}` : ''}
+      ${ui.showDone ? `<div class="list">${done.map(g => groceryRow(g)).join('')}</div>` : ''}` : ''}
     ${totalBar(active)}`;
 }
 
@@ -1207,7 +1240,7 @@ async function toggleDone(g, checked) {
       toast(`Picked up ${g.name}`, [{
         label: 'Add to stock', run: async () => {
           const id = uid();
-          await db.put('items', { id, name: g.name, qty: g.qty || 1, unit: '', category: g.category, sub: g.sub || '', location: defaultLocation(g.category, g.sub, g.name), createdAt: Date.now(), stockedAt: Date.now(), starred: false, photo: g.photo || null, price: g.price ?? null, priceAt: g.price != null ? Date.now() : null, link: g.link || '' });
+          await db.put('items', { id, name: g.name, qty: g.qty || 1, unit: '', category: g.category, sub: g.sub || '', location: defaultLocation(g.category, g.sub, g.name), createdAt: Date.now(), stockedAt: Date.now(), starred: false, photo: g.photo || null, price: g.price ?? null, priceAt: g.price != null ? Date.now() : null, store: storeOf(g) });
           await db.put('grocery', { ...db.get('grocery', g.id), itemId: id });
         }
       }], 7000);
@@ -1236,8 +1269,8 @@ function grocerySheet(g) {
         <label>Quantity<input data-f="qty" type="text" inputmode="decimal" value="${fmtQty(g.qty)}"></label>
         <label>Note<input data-f="note" value="${esc(g.note || '')}"></label>
       </div>
-      ${priceLinkFields(it ? it.price : g.price, it ? it.link : g.link, it ? it.priceAt : g.priceAt)}
-      <p class="small muted">${it ? `Price and link are saved on <b>${esc(it.name)}</b> in Stock, so they're remembered next time. ` : ''}Added by ${esc(g.addedBy || '?')} · ${fmtWhen(g.addedAt)}</p>
+      ${priceStoreFields(it ? it.price : g.price, storeOf(g) || storeOf(it), it ? it.priceAt : g.priceAt)}
+      <p class="small muted">${it ? `Price and store are saved on <b>${esc(it.name)}</b> in Stock, so they're remembered next time. ` : ''}Added by ${esc(g.addedBy || '?')} · ${fmtWhen(g.addedAt)}</p>
     </div>
     <div class="row-end"><button class="btn ghost danger" data-del>Remove</button><button class="btn primary" data-save>Save</button></div>`, {
     onMount(s, close) {
@@ -1249,13 +1282,14 @@ function grocerySheet(g) {
         s.querySelector('.pp-img').innerHTML = `<img class="big-thumb" src="${photo}" alt="">`;
       };
       s.querySelector('[data-save]').onclick = async () => {
-        const price = parsePrice(f('price').value), link = cleanLink(f('link').value);
+        const price = parsePrice(f('price').value), store = f('store').value.trim();
         const upd = { ...g, name: f('name').value.trim() || g.name, category: f('category').value, sub: f('sub').value, qty: qtyIn(f('qty').value) || 1, note: f('note').value.trim(), photo };
         if (it) {
           const cur = db.get('items', it.id);
-          if (price !== (cur.price ?? null) || link !== (cur.link || ''))
-            await db.put('items', { ...cur, price, link, priceAt: price === (cur.price ?? null) ? cur.priceAt : (price == null ? null : Date.now()) });
-        } else Object.assign(upd, { price, link, priceAt: price === (g.price ?? null) ? g.priceAt : Date.now() });
+          if (price !== (cur.price ?? null) || store !== storeOf(cur))
+            await db.put('items', { ...cur, price, store, priceAt: price === (cur.price ?? null) ? cur.priceAt : (price == null ? null : Date.now()) });
+          upd.store = '';   // the stock item's store applies
+        } else Object.assign(upd, { price, store, priceAt: price === (g.price ?? null) ? g.priceAt : Date.now() });
         await db.put('grocery', upd);
         close();
       };
@@ -1395,7 +1429,7 @@ function viewRecipe(id) {
         ${st.rows.map(({ ing, item, need, ok }, i) => `<li class="${ing.optional ? 'opt' : ok ? 'ok' : 'miss'}" data-act="ingInfo" data-id="${r.id}" data-i="${i}">
           <span class="dot"></span>
           <span class="grow"><b ${k !== 1 && ing.amount ? `title="1× batch: ${esc(ing.amount)}"` : ''}>${esc(scaleAmount(ing.amount, k))}</b> ${esc(ing.name)}</span>
-          <span class="have">${ing.optional ? 'not tracked' : item ? `have ${esc(totalText(item, availableQty(item)))}${openedCopiesOf(item).length ? ' (1 open)' : ''} · need ${esc(!ing.usesManual && usesFor(ing.amount, item.unit, sizeOf(item), densName(item)) != null ? scaleAmount(ing.amount, k) : totalText(item, need))}` : 'not in stock'}${item?.price != null ? `<br>${money(item.price)}${item.link ? ' 🔗' : ''}` : item?.link ? '<br>🔗' : ''}</span>
+          <span class="have">${ing.optional ? 'not tracked' : item ? `have ${esc(totalText(item, availableQty(item)))}${openedCopiesOf(item).length ? ' (1 open)' : ''} · need ${esc(!ing.usesManual && usesFor(ing.amount, item.unit, sizeOf(item), densName(item)) != null ? scaleAmount(ing.amount, k) : totalText(item, need))}` : 'not in stock'}${item?.price != null ? `<br>${money(item.price)}${storeOf(item) ? ' · ' + esc(storeOf(item)) : ''}` : storeOf(item) ? `<br>${esc(storeOf(item))}` : ''}</span>
           <span class="chev">›</span>
         </li>`).join('')}
       </ul>
@@ -1874,7 +1908,7 @@ const A = {
   scanApply: () => applyScan(),
   viewScanPhoto: () => openSheet(`<img class="full-photo" src="${ui.scan.photo}" alt="">`, { wide: true }),
   // grocery
-  gMode: b => { ui.gMode = b.dataset.v; ui.gCat = ui.gSub = null; render(); },
+  gMode: b => { ui.gMode = b.dataset.v; ui.gCat = ui.gSub = null; try { localStorage.setItem('pantry.gMode', ui.gMode); } catch { } render(); },
   gCat: b => { ui.gCat = b.dataset.v || null; ui.gSub = null; render(); },
   gSub: b => { ui.gSub = b.dataset.v || null; render(); },
   gPhotoClear: () => { ui.gDraft.photo = null; render(); },
@@ -2047,15 +2081,16 @@ const I = {
   },
   gName: el => { ui.gDraft.name = el.value; },
   gQty: el => { ui.gDraft.qty = parseFloat(el.value) || 1; },
-  gNote: el => { ui.gDraft.note = el.value; }
+  gNote: el => { ui.gDraft.note = el.value; },
+  gStore: el => { ui.gDraft.store = el.value; }
 };
 
 const SUBMIT = {
   addGrocery: async () => {
     const d = ui.gDraft;
     if (!d.name.trim()) return $('#g-name').focus();
-    await addToGrocery({ name: d.name, qty: d.qty, category: d.category || undefined, sub: d.category ? d.sub : undefined, note: d.note, photo: d.photo });
-    ui.gDraft = { name: '', qty: 1, photo: null, category: '', sub: '', note: '', open: d.open };
+    await addToGrocery({ name: d.name, qty: d.qty, category: d.category || undefined, sub: d.category ? d.sub : undefined, note: d.note, photo: d.photo, store: d.store || '' });
+    ui.gDraft = { name: '', qty: 1, photo: null, category: '', sub: '', note: '', store: '', open: d.open };
     render();
     $('#g-name')?.focus();
   },
@@ -2180,6 +2215,14 @@ function askName() {
   render();
   if (!S.name) askName();
   db.setAfterPut(gh.noteLocalChange);
+  // one-time: fresh produce kept in the pantry moves to the new Produce section
+  if (!localStorage.getItem('pantry.mig.produce')) {
+    for (const it of db.list('items')) {
+      if (isOpenedCopy(it) || isLeftover(it)) continue;
+      if (['fruit', 'veggies'].includes(it.category) && (!it.location || it.location === 'pantry')) await db.put('items', { ...it, location: 'produce' });
+    }
+    localStorage.setItem('pantry.mig.produce', '1');
+  }
   // one-time: snacks move to the new snack cabinet, condiments in the fridge to the door
   if (!localStorage.getItem('pantry.mig.fridgeSplit')) {
     for (const it of db.list('items')) {

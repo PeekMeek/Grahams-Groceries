@@ -305,6 +305,12 @@ input.bad { outline: 2px solid #d23f2f; }
 .part-h { display: flex; justify-content: space-between; align-items: baseline; font-weight: 800; font-size: .95rem; padding: .1rem .3rem .5rem; }
 .part-h small { color: var(--muted); font-weight: 600; font-size: .8rem; }
 .fridge-part .col-empty { padding: .5rem 0; }
+/* tablets and small touchscreens (e.g. a Raspberry Pi display): door and main fridge side by side, freezer underneath */
+@media (min-width: 640px) {
+  #view[data-route=stock] { max-width: 1100px; }
+  .fridge-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .part-fridgefreezer { grid-column: 1 / -1; }
+}
 .loc-switch button small { color: var(--muted); font-weight: 500; }
 .loc-cols { display: block; }
 .loc-col { display: none; }
@@ -316,7 +322,7 @@ input.bad { outline: 2px solid #d23f2f; }
   #view[data-route=stock] { max-width: 1900px; }
   #view[data-route=stock] .toolbar, #view[data-route=stock] .stock-hint { max-width: 760px; margin-left: auto; margin-right: auto; }
   #view[data-route=stock] .fab, #view .seg.loc-switch { display: none; }
-  .loc-cols { display: grid; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); gap: 1.2rem; align-items: start; margin-top: .6rem; }
+  .loc-cols { display: grid; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; margin-top: .6rem; }
   .fridge-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .part-fridgefreezer { grid-column: 1 / -1; }
   .fridge-unit { grid-row: span 2; }
@@ -325,7 +331,7 @@ input.bad { outline: 2px solid #d23f2f; }
   .loc-h small { font-size: .85rem; color: var(--muted); font-weight: 600; }
 }
 @media (min-width: 1700px) {
-  .loc-cols { grid-template-columns: minmax(0, 2fr) repeat(4, minmax(0, 1fr)); }
+  .loc-cols { grid-template-columns: minmax(0, 2fr) repeat(5, minmax(0, 1fr)); }
   .fridge-unit { grid-row: auto; }
 }
 .row.item.out .name { color: var(--muted); }
@@ -422,6 +428,9 @@ input.bad { outline: 2px solid #d23f2f; }
 .link-in input { flex: 1; margin: 0 !important; }
 .field-note { display: block; font-weight: 400; font-size: .75rem; margin-top: .2rem; }
 .row .price { font-weight: 600; color: var(--herb-2); font-size: .85rem; margin-left: .2rem; }
+.store-tag { flex: none; font-size: .75rem; font-weight: 700; color: #6b5a3a; background: #efe8db; border-radius: 999px; padding: .2rem .55rem; white-space: nowrap; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+.store-h { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; text-transform: none; letter-spacing: 0; font-size: .95rem; color: var(--ink); border-bottom: 2px solid #e8dfcf; padding-bottom: .25rem; }
+.store-h span { font-size: .8rem; color: var(--muted); font-weight: 600; }
 .buy-link { flex: none; text-decoration: none; font-size: 1.15rem; padding: .35rem .45rem; border-radius: 9px; background: var(--cream); border: 1px solid var(--line); }
 .total-bar {
   position: sticky; bottom: calc(var(--tab-h) + 10px + env(safe-area-inset-bottom)); z-index: 12;
