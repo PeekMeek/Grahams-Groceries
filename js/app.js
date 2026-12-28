@@ -473,6 +473,40 @@ async function addToGrocery({ name, qty = 1, itemId = null, category, sub, note 
   });
 }
 
+// Adding something to the grocery list that's still in stock: ask first.
+// Resolves 'add' (add anyway), 'tossed' (one thrown out, then added), 'cancel' (drop the entry) or null (sheet closed).
+function inStockSheet(it) {
+  return new Promise(resolve => {
+    let picked = null;
+    const have = availableQty(it);
+    const opened = openedCopiesOf(it);
+    const tossOpened = opened[0];   // the oldest opened one is the likeliest to have gone bad
+    const where = [...new Set([it, ...opened].filter(x => x.qty > 0).map(x => loc(locOf(x)).name.toLowerCase()))].join(' and ');
+    const age = freshness(tossOpened || it).days;
+    const tossLabel = tossOpened ? 'Throw out the opened one' : unitOf(it) && sizeOf(it) !== 1 ? `Throw out one (${amt(sizeOf(it), unitOf(it))})` : 'Throw out one';
+    openSheet(`<h2>${esc(it.name)} is still in stock</h2>
+      <p class="instock-have"><b>${esc(totalText(it, have))}</b> in the ${esc(where)}${opened.length ? ` · ${opened.length} opened` : ''}<span class="muted"> · ${tossOpened ? `opened ${esc(fmtDays(age))} ago` : `in stock ${esc(fmtDays(age))}`}</span></p>
+      <div class="move-opts instock-opts">
+        <button class="btn big" data-pick="tossed"><span class="mo-icon">🗑️</span><span>${esc(tossLabel)} &amp; add to list<small>It's gone bad or almost out — take it out of stock</small></span></button>
+        <button class="btn big primary" data-pick="add"><span class="mo-icon">🛒</span><span>Add to list anyway<small>Keep stock as it is</small></span></button>
+        <button class="btn big ghost" data-pick="cancel"><span class="mo-icon">✕</span><span>Don't add it<small>Discard this entry</small></span></button>
+      </div>`, {
+      onMount(s, close) {
+        s.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { picked = b.dataset.pick; close(); resolve(picked); });
+        new MutationObserver((_, obs) => { if (!s.isConnected) { obs.disconnect(); if (!picked) resolve(null); } })
+          .observe($('#sheet-root'), { childList: true });
+      }
+    });
+  });
+}
+
+// Throw one out of stock: the oldest opened one if there is one, otherwise one sealed one.
+async function tossOne(it) {
+  const c = openedCopiesOf(it)[0];
+  if (c) return setQty(c, 0);
+  return setQty(it, it.qty - Math.min(1, it.qty));
+}
+
 // Photos are either a data URL (just taken here) or a path in the repo that is
 // downloaded once and cached; <img data-photo> tags get filled in by hydratePhotos.
 const BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
@@ -2089,10 +2123,18 @@ const SUBMIT = {
   addGrocery: async () => {
     const d = ui.gDraft;
     if (!d.name.trim()) return $('#g-name').focus();
-    await addToGrocery({ name: d.name, qty: d.qty, category: d.category || undefined, sub: d.category ? d.sub : undefined, note: d.note, photo: d.photo, store: d.store || '' });
-    ui.gDraft = { name: '', qty: 1, photo: null, category: '', sub: '', note: '', store: '', open: d.open };
-    render();
-    $('#g-name')?.focus();
+    const reset = () => { ui.gDraft = { name: '', qty: 1, photo: null, category: '', sub: '', note: '', store: '', open: d.open }; render(); $('#g-name')?.focus(); };
+    const it = findItem(d.name);
+    let snap = null;
+    if (it && availableQty(it) > 0) {
+      const pick = await inStockSheet(it);
+      if (!pick) return;                                   // sheet closed: keep what was typed
+      if (pick === 'cancel') { reset(); return toast(`Didn't add ${it.name}`); }
+      if (pick === 'tossed') { snap = snapshotFamily(it.id); await tossOne(db.get('items', it.id)); }
+    }
+    const g = await addToGrocery({ name: d.name, qty: d.qty, category: d.category || undefined, sub: d.category ? d.sub : undefined, note: d.note, photo: d.photo, store: d.store || '' });
+    reset();
+    if (snap) toast(`Threw one out and added ${it.name} to the list`, [{ label: 'Undo', run: async () => { await restoreFamily(snap); await db.remove('grocery', g.id); } }]);
   },
   addNote: async form => {
     const t = $('#note-text').value.trim();

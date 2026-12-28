@@ -46,6 +46,7 @@ A Progressive Web App for the household. No build step: plain HTML, CSS and Java
 - All and By category views, same as Stock.
 - **Prices and stores:** tap an item on the Stock tab, or an ingredient on a recipe, to enter the price you paid (each) and the **store** where you buy it. Stores you've typed before are suggested. The grocery list shows the price per row (price × quantity), a 🏪 store tag, and an **Estimated total** bar covering what's still to buy. You can also set the price and store from a grocery item's edit screen, or when adding to the list ("Category, store & note").
 - **By store:** the grocery list has an **All / By category / By store** switch. By store groups the list under each store with its item count and estimated subtotal, and "No store set" goes last. The app remembers which view you picked.
+- **Still in stock?** Typing something on the grocery list that you still have pops up a check showing how much you have, where, and for how long. Pick **Throw out one & add to list** (takes the oldest opened one, or one sealed one, out of stock — with Undo), **Add to list anyway**, or **Don't add it**. Closing the box with ✕ keeps what you typed.
 
 **Recipes**
 - A dish photo, ingredients, numbered steps, and timestamped notes/feedback from anyone in the house.
